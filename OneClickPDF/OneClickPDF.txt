@@ -6,6 +6,9 @@
 ' Изменения и дополнения: Дербуш Олег aka Snake-60 (snake-60@bk.ru)
 ''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''
 ' Последние изменения :: (29.11.2026) ::
+''' в версии 1.0.7 '''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''
+' - Новый чертеж (еще не сохраненный) автоматически сохраняется в папку с моделью
+' - Имя нового чертежа присваивается по имени модели, при существующем чертеже запрашивается подтверждение
 ''' в версии 1.0.6 '''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''''
 ' - Убрал закрытие чертежа после сохранения: чертеж остается открытым в SOLIDWORKS
 ' - При ошибке чертеж также остается открытым
@@ -48,8 +51,9 @@ try_:
     
     Set swModel = swDraw
         
+    'если чертеж новый (еще ни разу не сохранялся), то сохраняем его в папку с моделью
     If swModel.GetPathName() = "" Then
-        Err.Raise vbError, "", "Пожалуйста, сохраните чертеж!"
+        SaveDrawingToModelFolder swDraw
     End If
         
     Dim vSheetNames As Variant
@@ -165,6 +169,67 @@ catch_:
     swApp.SendMsgToUser2 Err.Description, swMessageBoxIcon_e.swMbStop, swMessageBoxBtn_e.swMbOk
     
 End Sub
+
+'Сохранение нового (несохраненного) чертежа в папку с моделью
+'Чертежу присваивается имя модели: Деталь1.sldprt -> Деталь1.slddrw
+Sub SaveDrawingToModelFolder(swDraw As SldWorks.DrawingDoc)
+
+    'получаем путь к модели, из которой создан чертеж
+    Dim modelPath As String
+    modelPath = GetReferencedModelPath(swDraw)
+    
+    If modelPath = "" Then
+        Err.Raise vbError, "", "Не удалось определить модель нового чертежа. Пожалуйста, сохраните чертеж вручную!"
+    End If
+    
+    'формируем папку и имя чертежа по пути к модели
+    Dim modelFolder As String
+    Dim modelName As String
+    modelFolder = Left(modelPath, InStrRev(modelPath, "\"))
+    modelName = Mid(modelPath, InStrRev(modelPath, "\") + 1)
+    'отделяем расширение модели (.sldprt или .sldasm)
+    modelName = Left(modelName, InStrRev(modelName, ".") - 1)
+    
+    Dim drawPath As String
+    drawPath = modelFolder & modelName & ".slddrw"
+    
+    'если чертеж с таким именем уже есть в папке модели, запрашиваем подтверждение перезаписи
+    If Dir(drawPath) <> "" Then
+        If MsgBox("Чертеж """ & modelName & ".slddrw"" уже существует в папке модели." & vbNewLine & _
+                  "Перезаписать его?", vbQuestion + vbYesNo, "Сохранение нового чертежа") = vbNo Then
+            Err.Raise vbError, "", "Сохранение чертежа отменено"
+        End If
+    End If
+    
+    Dim errs As Long
+    Dim warns As Long
+    
+    'сохраняем чертеж, после этого swModel.GetPathName() вернет новый путь
+    If False = swModel.Extension.SaveAs(drawPath, swSaveAsVersion_e.swSaveAsCurrentVersion, swSaveAsOptions_e.swSaveAsOptions_Silent, Nothing, errs, warns) Then
+        Err.Raise vbError, "", "Не удалось сохранить чертеж в " & drawPath
+    End If
+
+End Sub
+
+'Получение полного пути к модели, на которую ссылается первый вид чертежа
+Function GetReferencedModelPath(swDraw As SldWorks.DrawingDoc) As String
+
+    Dim swView As SldWorks.View
+    Set swView = swDraw.GetFirstView 'первый вид - это сам лист чертежа, пропускаем его
+    Set swView = swView.GetNextView
+    
+    'перебираем виды, пока не найдем вид со ссылкой на модель
+    Do While Not swView Is Nothing
+        If swView.GetReferencedModelName <> "" Then
+            GetReferencedModelPath = swView.GetReferencedModelName
+            Exit Function
+        End If
+        Set swView = swView.GetNextView
+    Loop
+    
+    GetReferencedModelPath = ""
+
+End Function
 
 Function OpenFolder()
 
